@@ -268,11 +268,14 @@ fn open_image_preview(app: &Application, path: &Path) {
 }
 
 fn open_item(app: &Application, path: &Path, state: &Rc<RefCell<AppState>>) {
+    let pick_mode = state.borrow().pick_mode;
     if path.is_dir() {
         navigate_to(state, path.to_path_buf(), true);
+    } else if pick_mode == PickMode::File {
+        println!("{}", path.display());
+        state.borrow().win.close();
     } else if is_media_ext(path) {
-        let pick = state.borrow().pick_image;
-        if pick {
+        if pick_mode == PickMode::Image {
             if is_image_ext(path) {
                 println!("{}", path.display());
                 state.borrow().win.close();
@@ -280,9 +283,17 @@ fn open_item(app: &Application, path: &Path, state: &Rc<RefCell<AppState>>) {
         } else if Command::new("slick-media").arg(path).spawn().is_err() && is_image_ext(path) {
             open_image_preview(app, path);
         }
-    } else if !state.borrow().pick_image {
+    } else if pick_mode == PickMode::None {
         let _ = Command::new("foot").arg("-e").arg("nano").arg(path).spawn();
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PickMode {
+    None,
+    Image,
+    File,
+    Save,
 }
 
 fn make_ctx_btn(label: &str, danger: bool) -> Button {
@@ -297,9 +308,10 @@ fn make_ctx_btn(label: &str, danger: bool) -> Button {
 struct AppState {
     app: Application,
     win: ApplicationWindow,
-    pick_image: bool,
+    pick_mode: PickMode,
     selected_path: Option<PathBuf>,
     pick_open_btn: Option<Button>,
+    save_entry: Option<Entry>,
     home_dir: PathBuf,
     cwd: PathBuf,
     history: Vec<PathBuf>,
@@ -785,12 +797,29 @@ fn refresh_view(state: &Rc<RefCell<AppState>>) {
                 };
                 let mut st_mut = st_c.borrow_mut();
                 st_mut.status_lbl.set_text(&info);
-                if st_mut.pick_image {
-                    let valid = !is_dir && is_image_ext(&p_c);
-                    st_mut.selected_path = if valid { Some(p_c.clone()) } else { None };
-                    if let Some(btn) = &st_mut.pick_open_btn {
-                        btn.set_sensitive(valid);
+                match st_mut.pick_mode {
+                    PickMode::Image => {
+                        let valid = !is_dir && is_image_ext(&p_c);
+                        st_mut.selected_path = if valid { Some(p_c.clone()) } else { None };
+                        if let Some(btn) = &st_mut.pick_open_btn {
+                            btn.set_sensitive(valid);
+                        }
                     }
+                    PickMode::File => {
+                        let valid = !is_dir;
+                        st_mut.selected_path = if valid { Some(p_c.clone()) } else { None };
+                        if let Some(btn) = &st_mut.pick_open_btn {
+                            btn.set_sensitive(valid);
+                        }
+                    }
+                    PickMode::Save => {
+                        if !is_dir {
+                            if let Some(entry) = &st_mut.save_entry {
+                                entry.set_text(&name_c);
+                            }
+                        }
+                    }
+                    PickMode::None => {}
                 }
             }
         };
@@ -932,17 +961,32 @@ fn build_ui(app: &Application) {
         glib::ControlFlow::Continue
     });
 
-    let pick_image = std::env::args().any(|a| a == "--pick-image");
+    let mut pick_mode = PickMode::None;
+    let mut save_name = String::new();
+    let mut dir_arg: Option<String> = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--pick-image" => pick_mode = PickMode::Image,
+            "--pick-file" => pick_mode = PickMode::File,
+            "--save-file" => pick_mode = PickMode::Save,
+            "--save-name" => {
+                if let Some(n) = args.next() {
+                    save_name = n;
+                }
+            }
+            _ if !a.starts_with("--") && dir_arg.is_none() => dir_arg = Some(a),
+            _ => {}
+        }
+    }
+
     let home_dir = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/home/slick".into()));
-    let start_dir = std::env::args()
-        .skip(1)
-        .filter(|a| a != "--pick-image")
-        .next()
+    let start_dir = dir_arg
         .map(PathBuf::from)
         .filter(|p| p.is_dir())
         .unwrap_or_else(|| {
             let pics = home_dir.join("Pictures");
-            if pick_image && pics.is_dir() {
+            if pick_mode == PickMode::Image && pics.is_dir() {
                 pics
             } else {
                 home_dir.clone()
@@ -958,9 +1002,16 @@ fn build_ui(app: &Application) {
         })
         .unwrap_or((1280, 720));
 
+    let win_title = match pick_mode {
+        PickMode::Image => "Select Wallpaper",
+        PickMode::File => "Open File",
+        PickMode::Save => "Save File",
+        PickMode::None => "Files",
+    };
+
     let win = ApplicationWindow::builder()
         .application(app)
-        .title(if pick_image { "Select Wallpaper" } else { "Files" })
+        .title(win_title)
         .default_width((mon_w * 64 / 100).clamp(620, 1140))
         .default_height((mon_h * 68 / 100).clamp(440, 780))
         .resizable(true)
@@ -1069,12 +1120,31 @@ fn build_ui(app: &Application) {
 
     let mut pick_open_btn: Option<Button> = None;
     let mut pick_cancel_btn: Option<Button> = None;
-    if pick_image {
+    let mut save_entry: Option<Entry> = None;
+    if pick_mode != PickMode::None {
+        if pick_mode == PickMode::Save {
+            let e = Entry::new();
+            e.set_placeholder_text(Some("File name..."));
+            if !save_name.is_empty() {
+                e.set_text(&save_name);
+            }
+            e.set_width_chars(24);
+            status_bar.append(&e);
+            save_entry = Some(e);
+        }
         let cancel_b = Button::with_label("Cancel");
         cancel_b.add_css_class("tb-btn");
-        let select_b = Button::with_label("Select");
+        let select_b = Button::with_label(if pick_mode == PickMode::Save {
+            "Save"
+        } else {
+            "Select"
+        });
         select_b.add_css_class("tb-btn");
-        select_b.set_sensitive(false);
+        if pick_mode == PickMode::Save {
+            select_b.set_sensitive(!save_name.trim().is_empty());
+        } else {
+            select_b.set_sensitive(false);
+        }
         status_bar.append(&cancel_b);
         status_bar.append(&select_b);
         pick_cancel_btn = Some(cancel_b);
@@ -1089,9 +1159,10 @@ fn build_ui(app: &Application) {
     let state = Rc::new(RefCell::new(AppState {
         app: app.clone(),
         win: win.clone(),
-        pick_image,
+        pick_mode,
         selected_path: None,
         pick_open_btn: pick_open_btn.clone(),
+        save_entry: save_entry.clone(),
         home_dir,
         cwd: start_dir.clone(),
         history: vec![start_dir],
@@ -1195,6 +1266,13 @@ fn build_ui(app: &Application) {
         });
     }
 
+    if let Some(e) = save_entry {
+        if let Some(btn) = pick_open_btn.clone() {
+            e.connect_changed(move |entry| {
+                btn.set_sensitive(!entry.text().trim().is_empty());
+            });
+        }
+    }
     if let Some(cancel_b) = pick_cancel_btn {
         let w = win.clone();
         cancel_b.connect_clicked(move |_| w.close());
@@ -1203,8 +1281,19 @@ fn build_ui(app: &Application) {
         let st = Rc::clone(&state);
         let w = win.clone();
         select_b.connect_clicked(move |_| {
-            if let Some(p) = st.borrow().selected_path.as_ref() {
+            let st_b = st.borrow();
+            if st_b.pick_mode == PickMode::Save {
+                if let Some(entry) = &st_b.save_entry {
+                    let name = entry.text().trim().to_string();
+                    if !name.is_empty() {
+                        println!("{}", st_b.cwd.join(name).display());
+                        drop(st_b);
+                        w.close();
+                    }
+                }
+            } else if let Some(p) = st_b.selected_path.as_ref() {
                 println!("{}", p.display());
+                drop(st_b);
                 w.close();
             }
         });

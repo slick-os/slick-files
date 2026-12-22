@@ -4,5 +4,13 @@ version = "0.1.0"
 edition = "2021"
 description = "File manager for SlickOS"
 
+[[bin]]
+name = "slick-files"
+path = "src/main.rs"
+
+[[bin]]
+name = "slick-portal"
+path = "src/portal.rs"
+
 [dependencies]
 gtk4 = { version = "0.9", features = ["v4_14"] }
