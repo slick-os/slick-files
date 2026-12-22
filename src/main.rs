@@ -721,8 +721,7 @@ fn refresh_view(state: &Rc<RefCell<AppState>>) {
         let icon_widget: gtk4::Widget = if is_dir {
             image_from_bytes(folder_icon_for(&name, &home_dir, &path), 58).upcast()
         } else if is_image_ext(&path) && size < 16 * 1024 * 1024 {
-            if let Ok(pb) = gtk4::gdk_pixbuf::Pixbuf::from_file_at_scale(&path, 58, 58, true) {
-                let tex = gdk::Texture::for_pixbuf(&pb);
+            if let Ok(tex) = gdk::Texture::from_file(&gtk4::gio::File::for_path(&path)) {
                 let img = Image::from_paintable(Some(&tex));
                 img.set_pixel_size(58);
                 img.upcast()
@@ -738,8 +737,10 @@ fn refresh_view(state: &Rc<RefCell<AppState>>) {
 
         let lbl = Label::new(Some(&name));
         lbl.add_css_class("file-name");
+        lbl.set_width_chars(11);
         lbl.set_max_width_chars(12);
         lbl.set_wrap(true);
+        lbl.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
         lbl.set_lines(2);
         lbl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         lbl.set_justify(gtk4::Justification::Center);
