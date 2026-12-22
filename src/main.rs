@@ -126,7 +126,19 @@ fn is_image_ext(path: &Path) -> bool {
         .and_then(|e| e.to_str())
         .map(|s| s.to_ascii_lowercase())
         .unwrap_or_default();
-    matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif")
+    matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "svg")
+}
+
+fn is_media_ext(path: &Path) -> bool {
+    if is_image_ext(path) {
+        return true;
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    matches!(ext.as_str(), "mp4" | "webm" | "mkv" | "mov" | "avi" | "m4v")
 }
 
 fn format_bytes(b: u64) -> String {
@@ -258,12 +270,14 @@ fn open_image_preview(app: &Application, path: &Path) {
 fn open_item(app: &Application, path: &Path, state: &Rc<RefCell<AppState>>) {
     if path.is_dir() {
         navigate_to(state, path.to_path_buf(), true);
-    } else if is_image_ext(path) {
+    } else if is_media_ext(path) {
         let pick = state.borrow().pick_image;
         if pick {
-            println!("{}", path.display());
-            state.borrow().win.close();
-        } else {
+            if is_image_ext(path) {
+                println!("{}", path.display());
+                state.borrow().win.close();
+            }
+        } else if Command::new("slick-media").arg(path).spawn().is_err() && is_image_ext(path) {
             open_image_preview(app, path);
         }
     } else if !state.borrow().pick_image {
