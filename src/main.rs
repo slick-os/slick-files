@@ -714,16 +714,21 @@ fn refresh_view(state: &Rc<RefCell<AppState>>) {
         let tile = GtkBox::new(Orientation::Vertical, 6);
         tile.add_css_class("file-tile");
         tile.set_halign(Align::Center);
+        tile.set_valign(Align::Start);
         tile.set_size_request(96, 94);
         tile.set_can_focus(true);
 
         let icon_widget: gtk4::Widget = if is_dir {
             image_from_bytes(folder_icon_for(&name, &home_dir, &path), 58).upcast()
-        } else if is_image_ext(&path) && size < 4 * 1024 * 1024 {
-            let pic = Picture::for_filename(&path);
-            pic.set_size_request(58, 58);
-            pic.set_can_shrink(true);
-            pic.upcast()
+        } else if is_image_ext(&path) && size < 16 * 1024 * 1024 {
+            if let Ok(pb) = gtk4::gdk_pixbuf::Pixbuf::from_file_at_scale(&path, 58, 58, true) {
+                let tex = gdk::Texture::for_pixbuf(&pb);
+                let img = Image::from_paintable(Some(&tex));
+                img.set_pixel_size(58);
+                img.upcast()
+            } else {
+                image_from_bytes(ICON_IMG, 58).upcast()
+            }
         } else if is_image_ext(&path) {
             image_from_bytes(ICON_IMG, 58).upcast()
         } else {
