@@ -14,3 +14,4 @@ path = "src/portal.rs"
 
 [dependencies]
 gtk4 = { version = "0.9", features = ["v4_14"] }
+slick-theme = { path = "../slick-theme" }

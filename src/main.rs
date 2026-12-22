@@ -2,9 +2,9 @@ use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Application, ApplicationWindow, Box as GtkBox, Button, CenterBox, CssProvider,
-    DragSource, DropTarget, Entry, FlowBox, GestureClick, Image, Label, Orientation, Picture,
-    Popover, ScrolledWindow, SelectionMode, Separator, Settings, WidgetPaintable,
+    Align, Application, ApplicationWindow, Box as GtkBox, Button, CenterBox, DragSource,
+    DropTarget, Entry, FlowBox, GestureClick, Image, Label, Orientation, Picture, Popover,
+    ScrolledWindow, SelectionMode, Separator, WidgetPaintable,
 };
 use std::cell::RefCell;
 use std::fs;
@@ -12,7 +12,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 fn dir_signature(path: &Path) -> Vec<(String, bool, Option<SystemTime>)> {
     let Ok(entries) = fs::read_dir(path) else {
@@ -67,31 +67,6 @@ const ICON_FILTER: &[u8] = include_bytes!("../../slick-shell/assets/filter_sm.pn
 const ICON_FILTER_LIGHT: &[u8] = include_bytes!("../../slick-shell/assets/filter_light.png");
 const ICON_DOTS: &[u8] = include_bytes!("../../slick-shell/assets/dots_sm.png");
 const ICON_DOTS_LIGHT: &[u8] = include_bytes!("../../slick-shell/assets/dots_light.png");
-
-fn config_home() -> PathBuf {
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        return PathBuf::from(xdg);
-    }
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/home/slick".into());
-    PathBuf::from(home).join(".config")
-}
-
-fn read_theme() -> String {
-    match fs::read_to_string(config_home().join("slickos/theme"))
-        .unwrap_or_default()
-        .trim()
-    {
-        "light" => "light".into(),
-        _ => "dark".into(),
-    }
-}
-
-fn apply_theme(provider: &CssProvider, theme: &str) {
-    if let Some(settings) = Settings::default() {
-        settings.set_gtk_application_prefer_dark_theme(theme == "dark");
-    }
-    provider.load_from_string(if theme == "dark" { CSS_DARK } else { CSS_LIGHT });
-}
 
 fn image_from_bytes(bytes: &'static [u8], size: i32) -> Image {
     let img = Image::new();
@@ -935,31 +910,13 @@ fn apply_icon_theme(
 }
 
 fn build_ui(app: &Application) {
-    let provider = Rc::new(CssProvider::new());
-    if let Some(display) = gdk::Display::default() {
-        gtk4::style_context_add_provider_for_display(
-            &display,
-            provider.as_ref(),
-            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
-    }
-    let init_theme = read_theme();
-    apply_theme(&provider, &init_theme);
-
     let theme_icons: Rc<RefCell<Vec<(Image, &'static [u8], &'static [u8])>>> =
         Rc::new(RefCell::new(Vec::new()));
-    let current_theme = Rc::new(RefCell::new(init_theme.clone()));
-    let prov_timer = Rc::clone(&provider);
     let icons_timer = Rc::clone(&theme_icons);
-    glib::timeout_add_local(Duration::from_millis(500), move || {
-        let next = read_theme();
-        if *current_theme.borrow() != next {
-            apply_theme(&prov_timer, &next);
-            apply_icon_theme(&icons_timer.borrow(), &next);
-            *current_theme.borrow_mut() = next;
-        }
-        glib::ControlFlow::Continue
+    let current_theme = slick_theme::install_and_watch_with(CSS_DARK, CSS_LIGHT, move |next| {
+        apply_icon_theme(&icons_timer.borrow(), next);
     });
+    let init_theme = current_theme.borrow().clone();
 
     let mut pick_mode = PickMode::None;
     let mut save_name = String::new();
